@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Money">
+<link rel="apple-touch-icon" href="icon.png">
+<title>My Money</title>
+<meta name="claude:search" content="A personal expense tracker for a phone. You speak or type an entry, check it and confirm, then see balances, card dues, categories, tags and monthly or financial-year reports.">
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#18201c;--mut:#66716b;--line:#e2e6e2;--acc:#0f6b4f;--on:#fff;--bad:#b3432b;--good:#0f7a4a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1311;--card:#1a201d;--ink:#e8eeea;--mut:#93a099;--line:#2b342f;--acc:#4cc79c;--on:#06221a;--bad:#f08a70;--good:#5fd39b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 90px)}
+main{max-width:520px;margin:0 auto}
+h1{font-size:24px;margin:4px 0 12px}h2{font-size:14px;color:var(--mut);margin:20px 0 8px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}.row>div{min-width:0;overflow-wrap:anywhere}.tap{cursor:pointer}
+.sub{font-size:12px;color:var(--mut)}.num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;flex:none}
+.bad{color:var(--bad)}.good{color:var(--good)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}.stat b{display:block;font-size:21px}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px}
+label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+button{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-height:40px}
+button.p{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600;width:100%;margin-top:14px;min-height:48px}
+button.s{min-height:32px;padding:4px 10px;font-size:13px}
+button.on{background:var(--acc);color:var(--on)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(env(safe-area-inset-bottom) + 6px)}
+nav button{flex:1;border:0;background:none;color:var(--mut);font-size:13px}nav button.on{color:var(--acc);font-weight:700;background:none}
+.bar{height:5px;background:var(--line);border-radius:3px;margin-top:5px}.bar i{display:block;height:100%;background:var(--acc);border-radius:3px}
+#lock{position:fixed;inset:0;background:var(--bg);display:none;place-content:center;text-align:center;padding:30px;z-index:9}
+#sheet{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end;z-index:5}
+#sheet>div{background:var(--bg);width:100%;max-width:520px;margin:0 auto;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 20px)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:10px;display:none;z-index:8}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav id="nav"></nav>
+<div id="sheet"><div id="sheetbody"></div></div>
+<div id="toast"></div>
+<div id="lock"><h1>My Money is locked</h1><button class="p" id="unlockBtn">Unlock with Face ID</button></div>
+<script>
+'use strict';
+const KEY='mymoney.v1';
+const TYPES={expense:'Expense',income:'Income',invest:'Investment',transfer:'Transfer / card bill',lent:'Money I lent',gotback:'Got money back',borrowed:'Money I borrowed',repaid:'I paid back'};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>(n<0?'−':'')+'₹'+Math.abs(Math.round(n*100)/100).toLocaleString('en-IN');
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>iso(new Date());
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const nice=s=>new Date(s+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+
+/* ---------- starting data ---------- */
+const TREE={expense:`Food
+ Breakfast
+ Lunch
+ Dinner
+ Snacks
+ Tea and coffee
+ Groceries
+  Vegetables and fruits
+  Dairy
+  Staples
+ Food delivery
+ Desserts and drinks
+Clothes
+ Formal
+  Formal shirts
+  Formal trousers
+  Blazers and suits
+  Formal shoes
+  Ties and belts
+ Casual
+  T-shirts
+  Casual shirts
+  Jeans
+  Casual trousers
+  Shorts
+  Jackets and hoodies
+ Ethnic
+ Gym wear
+  Gym T-shirts
+  Gym shorts and tracks
+ Sports wear
+  Jerseys
+  Sports shorts
+ Innerwear
+  Underwear
+  Vests
+  Socks
+ Nightwear
+ Footwear
+  Sneakers
+  Sports shoes
+  Sandals and slippers
+ Accessories
+Travel
+ Cab and auto
+ Metro and bus
+ Train
+ Flight
+ Hotel and stay
+ Toll and parking
+ FASTag
+ Trip activities
+Vehicle
+ Petrol
+ EV charging
+  Home charging
+  Public charging
+ Service and repair
+ Insurance
+ Car wash and accessories
+Bills and recharge
+ Electricity (Adani)
+ Gas
+ Water
+ Mobile recharge
+ Internet and broadband
+ DTH and TV
+ Subscriptions
+Shopping
+ Electronics
+ Home items
+ Gifts
+ Stationery and books
+Health
+ Doctor
+ Medicines
+ Tests
+ Gym membership
+ Supplements
+ Health insurance
+Personal care
+ Haircut and grooming
+ Toiletries and skincare
+Entertainment
+ Movies
+ Events
+ Games and sports
+ Outings
+Education
+ Courses
+ Exams and fees
+Family and giving
+ Family support
+ Donations
+ Festivals
+Fees and charges
+ Card annual fee
+ Interest and late fee
+ Tax
+Other`,income:`Salary
+Bonus
+Interest
+Refund or cashback
+Investment returns
+Other income`,invest:`Mutual funds
+ SIP
+ Lump sum
+Stocks
+Fixed deposit
+Recurring deposit
+PPF
+NPS
+Gold
+Other investment`};
+function seed(){
+  const cats=[];
+  for(const kind in TREE){const stack=[];TREE[kind].split('\n').forEach(l=>{const d=l.length-l.trimStart().length;const c={id:uid(),name:l.trim(),kind,parent:d?stack[d-1]:null};stack[d]=c.id;cats.push(c);});}
+  return {accounts:[
+    {id:'icici',name:'ICICI Bank (salary)',type:'bank',open:0,words:'icici bank,icici account,salary account,icici savings'},
+    {id:'rbl',name:'RBL Bank',type:'bank',open:0,words:'rbl'},
+    {id:'hpcl',name:'ICICI HPCL Coral Visa',type:'card',open:0,words:'hpcl,visa',stmt:'',due:''},
+    {id:'rupay',name:'ICICI Coral RuPay',type:'card',open:0,words:'rupay,ru pay',stmt:'',due:''},
+    {id:'axis',name:'Axis Neo',type:'card',open:0,words:'axis,neo',stmt:'',due:''}],
+   cats,tags:['Family','College friends','Colleagues'],entries:[],reminders:[],lock:null,backup:null};
+}
+let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!db||!db.entries)db=seed();
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('Could not save on this device. Export a backup.')}}
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
+
+const acc=id=>db.accounts.find(a=>a.id===id);
+const cat=id=>db.cats.find(c=>c.id===id);
+const chain=id=>{const out=[];for(let c=cat(id);c;c=cat(c.parent))out.unshift(c);return out};
+const path=id=>chain(id).map(c=>c.name).join(' › ');
+const kids=(p,kind)=>db.cats.filter(c=>c.parent===p&&c.kind===kind);
+const catKind=t=>t==='income'?'income':t==='invest'?'invest':t==='expense'?'expense':null;
+function catOptions(kind,sel){let h='<option value="">Choose…</option>';(function walk(p,d){kids(p,kind).forEach(c=>{h+=`<option value="${c.id}" ${c.id===sel?'selected':''}>${'\u00a0\u00a0\u00a0'.repeat(d)}${esc(c.name)}</option>`;walk(c.id,d+1)})})(null,0);return h}
+
+/* ---------- money maths ---------- */
+// Bank/wallet: money you have. Card: amount you owe.
+function balance(a){let b=Number(a.open)||0;const card=a.type==='card';
+  db.entries.forEach(e=>{
+    if(e.account===a.id){const inflow=['income','gotback','borrowed'].includes(e.type);
+      b+=(inflow?e.amount:-e.amount)*(card?-1:1);}
+    if(e.type==='transfer'&&e.to===a.id)b+=card?-e.amount:e.amount;
+  });return Math.round(b*100)/100}
+const spend=e=>e.type==='expense'?e.amount-(e.owed||0):0;
+function people(){const p={};const add=(n,v)=>{n=(n||'').trim();if(!n)return;const k=n.toLowerCase();p[k]=p[k]||{name:n,v:0};p[k].v+=v};
+  db.entries.forEach(e=>{
+    if(e.type==='lent')add(e.person,e.amount);
+    if(e.type==='gotback')add(e.person,-e.amount);
+    if(e.type==='borrowed')add(e.person,-e.amount);
+    if(e.type==='repaid')add(e.person,e.amount);
+    if(e.type==='expense'&&e.owed)add(e.person,e.owed);
+    if(e.type==='expense'&&e.account==='friend')add(e.person,-e.amount);
+  });return Object.values(p).filter(x=>Math.abs(x.v)>0.009)}
+
+/* ---------- understanding a spoken line ---------- */
+const SYN={'petrol':'petrol,fuel,diesel','ev charging':'charging,ev','snacks':'snack,snacks,nashta','tea and coffee':'tea,chai,coffee','dinner':'dinner','lunch':'lunch','breakfast':'breakfast',
+'groceries':'grocery,groceries,kirana','food delivery':'swiggy,zomato','cab and auto':'cab,uber,ola,auto,rickshaw,rapido','metro and bus':'metro,bus','flight':'flight','train':'train','toll and parking':'toll,parking',
+'electricity (adani)':'adani,electricity,light bill','gas':'gas bill,gas','mobile recharge':'recharge,phone bill','internet and broadband':'wifi,broadband,internet','subscriptions':'netflix,spotify,subscription',
+'movies':'movie,movies','medicines':'medicine,medicines,pharmacy','doctor':'doctor','haircut and grooming':'haircut,salon','t-shirts':'t-shirt,t shirt,tshirt,t-shirts,t shirts,tshirts','socks':'sock,socks','underwear':'underwear',
+'footwear':'footwear,shoes','formal shoes':'formal shoes','sports shoes':'sports shoes','sneakers':'sneakers','jeans':'jeans','salary':'salary','sip':'sip','refund or cashback':'refund,cashback','food':'food','clothes':'clothes,clothing'};
+const has=(t,w)=>new RegExp('(^|[^a-z0-9])'+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'($|[^a-z0-9])').test(t);
+const MON=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function parse(text){
+  let t=' '+text.toLowerCase().replace(/(\d),(?=\d)/g,'$1')+' ';
+  const e={type:'expense',amount:'',date:today(),account:'',to:'',cat:'',tags:[],person:'',owed:0,note:text.trim()};
+  const d=new Date();
+  if(t.includes('day before yesterday')){d.setDate(d.getDate()-2);e.date=iso(d)}
+  else if(has(t,'yesterday')){d.setDate(d.getDate()-1);e.date=iso(d)}
+  const m=t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(20\d\d))?\b/);
+  if(m){let x=new Date(+(m[3]||new Date().getFullYear()),MON.indexOf(m[2]),+m[1]);if(!m[3]&&x>new Date())x.setFullYear(x.getFullYear()-1);e.date=iso(x);t=t.replace(m[0],' ')}
+  const a=t.match(/(\d+(?:\.\d+)?)\s*(k\b|thousand|lakh|lac)?/);
+  if(a)e.amount=+a[1]*(a[2]?(/^l/.test(a[2])?100000:1000):1);
+  const found=db.accounts.map(x=>({x,i:Math.min(...(x.words||x.name).toLowerCase().split(',').map(w=>w.trim()).filter(w=>w&&has(t,w)).map(w=>t.indexOf(w)),1e9)})).filter(o=>o.i<1e9).sort((p,q)=>p.i-q.i).map(o=>o.x);
+  if(/\b(paid|pay).{0,30}\bbill\b/.test(t)&&found.some(x=>x.type==='card'))e.type='transfer';
+  else if(has(t,'transfer')||has(t,'transferred'))e.type='transfer';
+  else if(/\b(lent|i gave|have given|gave)\b/.test(t)&&/\bto\b/.test(t))e.type='lent';
+  else if(/\b(got back|returned|paid me back)\b/.test(t))e.type='gotback';
+  else if(has(t,'borrowed'))e.type='borrowed';
+  else if(/\b(salary|received|credited|cashback|refund|bonus)\b/.test(t)&&!/\b(spent|bought)\b/.test(t))e.type='income';
+  else if(/\b(invested|sip|mutual fund|fixed deposit|ppf|stocks?)\b/.test(t))e.type='invest';
+  if(e.type==='transfer'){const card=found.find(x=>x.type==='card');const bank=found.find(x=>x.type!=='card');
+    if(card){e.to=card.id;e.account=(bank||{}).id||'icici'}else{e.account=(found[0]||{}).id||'';e.to=(found[1]||{}).id||''}}
+  else e.account=(found[0]||{}).id||'';
+  const kind=catKind(e.type);
+  if(kind){let best=0;db.cats.filter(c=>c.kind===kind).forEach(c=>{const n=c.name.toLowerCase();[n,...(SYN[n]||'').split(',')].forEach(w=>{if(w&&has(t,w)){const s=w.length*10+chain(c.id).length;if(s>best){best=s;e.cat=c.id}}})})}
+  db.tags.forEach(g=>{if(has(t,g.toLowerCase()))e.tags.push(g)});
+  if(/\b(parents|mom|mum|dad|family|mummy|papa)\b/.test(t)&&db.tags.includes('Family')&&!e.tags.includes('Family'))e.tags.push('Family');
+  if(['lent','gotback','borrowed','repaid'].includes(e.type)){const g=e.tags[0];const p=t.match(/\b(?:to|from|by)\s+([a-z]+)/);e.person=g||(p?p[1][0].toUpperCase()+p[1].slice(1):'')}
+  return e;
+}
+
+/* ---------- sheets ---------- */
+function open(html){$('#sheetbody').innerHTML=html;$('#sheet').style.display='flex';$('#sheetbody').scrollTop=0}
+function close(){$('#sheet').style.display='none'}
+$('#sheet').onclick=e=>{if(e.target.id==='sheet')close()};
+function ask(title,fields,done,extra){
+  open(`<h1>${esc(title)}</h1>`+fields.map((f,i)=>`<label>${esc(f.l)}</label>`+(f.opts?`<select id="f${i}">${f.opts.map(o=>`<option value="${esc(o[0])}" ${o[0]===f.v?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`:`<input id="f${i}" type="${f.t||'text'}" ${f.t==='number'?'inputmode="decimal" step="any"':''} value="${esc(f.v??'')}">`)).join('')+`<button class="p" id="ok">Save</button>${extra?`<button class="p" style="background:none;color:var(--bad)" id="del">${esc(extra.l)}</button>`:''}`);
+  $('#ok').onclick=()=>{if(done(fields.map((f,i)=>$('#f'+i).value.trim()))!==false){save();close();render()}};
+  if(extra)$('#del').onclick=()=>sure(extra.q,extra.f);
+}
+function sure(q,fn){open(`<h1>${esc(q)}</h1><button class="p" id="y">Yes</button><button class="p" style="background:none;color:var(--ink)" id="n">Cancel</button>`);$('#y').onclick=()=>{fn();save();close();render()};$('#n').onclick=close}
+
+function form(e){
+  const d=Object.assign({},e,{tags:[...(e.tags||[])]});
+  const draw=()=>{
+    const t=d.type,k=catKind(t),ppl=['lent','gotback','borrowed','repaid'].includes(t);
+    const accs=sel=>`<option value="">Choose…</option>`+db.accounts.map(a=>`<option value="${a.id}" ${a.id===sel?'selected':''}>${esc(a.name)}</option>`).join('');
+    open(`<h1>${d.id?'Edit entry':'Is this right?'}</h1>
+    <label>What is it</label><select id="ty">${Object.entries(TYPES).map(([v,l])=>`<option value="${v}" ${v===t?'selected':''}>${l}</option>`).join('')}</select>
+    <label>Amount (₹)</label><input id="am" type="number" inputmode="decimal" step="any" value="${d.amount}">
+    <label>Date</label><input id="dt" type="date" value="${d.date}">
+    <label>${t==='transfer'?'From':['income','gotback','borrowed'].includes(t)?'Into':'Paid from'}</label><select id="ac">${accs(d.account)}${t==='expense'?`<option value="friend" ${d.account==='friend'?'selected':''}>A friend paid (I owe them)</option>`:''}</select>
+    ${t==='transfer'?`<label>To (pick the card to pay its bill)</label><select id="to">${accs(d.to)}</select>`:''}
+    ${k?`<label>Category</label><select id="ct">${catOptions(k,d.cat)}</select>`:''}
+    ${ppl?`<label>Person</label><input id="pe" value="${esc(d.person)}">`:''}
+    ${t==='expense'?`<label>Friend's share to get back (₹, optional)</label><input id="ow" type="number" inputmode="decimal" value="${d.owed||''}"><label>Friend's name (only if money is owed)</label><input id="pe" value="${esc(d.person)}">`:''}
+    <label>Tags (tap to add)</label><div class="chips">${db.tags.map((g,i)=>`<button class="s ${d.tags.includes(g)?'on':''}" data-g="${i}">${esc(g)}</button>`).join('')}<button class="s" id="nt">+ New tag</button></div>
+    <div id="ntb" style="display:none"><label>New tag name, then press return</label><input id="ntv" enterkeyhint="done"></div>
+    <label>Note</label><input id="no" value="${esc(d.note)}">
+    <button class="p" id="ok">Confirm</button>${d.id?'<button class="p" style="background:none;color:var(--bad)" id="del">Delete entry</button>':'<button class="p" style="background:none;color:var(--mut)" id="cx">Cancel</button>'}`);
+    const read=()=>{d.amount=$('#am').value;d.date=$('#dt').value;d.account=$('#ac').value;d.note=$('#no').value;
+      if($('#to'))d.to=$('#to').value;if($('#ct'))d.cat=$('#ct').value;if($('#pe'))d.person=$('#pe').value;if($('#ow'))d.owed=$('#ow').value};
+    $('#ty').onchange=()=>{read();d.type=$('#ty').value;d.cat='';if(d.type!=='expense'&&d.account==='friend')d.account='';draw()};
+    document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>{const g=db.tags[+b.dataset.g];d.tags=d.tags.includes(g)?d.tags.filter(x=>x!==g):[...d.tags,g];b.classList.toggle('on')});
+    $('#nt').onclick=()=>{$('#ntb').style.display='block';$('#ntv').focus()};
+    $('#ntv').onchange=()=>{const g=$('#ntv').value.trim();if(!g)return;read();if(!db.tags.includes(g)){db.tags.push(g);save()}if(!d.tags.includes(g))d.tags.push(g);draw()};
+    if($('#cx'))$('#cx').onclick=close;
+    if($('#del'))$('#del').onclick=()=>sure('Delete this entry?',()=>{db.entries=db.entries.filter(x=>x.id!==d.id)});
+    $('#ok').onclick=()=>{read();
+      const o={id:d.id||uid(),type:d.type,amount:Math.round(+d.amount*100)/100,date:d.date,account:d.account,to:d.type==='transfer'?d.to:'',cat:catKind(d.type)?d.cat:'',tags:d.tags,person:(d.person||'').trim(),owed:d.type==='expense'?+d.owed||0:0,note:d.note.trim()};
+      if(!(o.amount>0))return toast('Enter the amount');
+      if(!o.date)return toast('Pick a date');
+      if(!o.account)return toast('Pick the account');
+      if(o.type==='transfer'&&(!o.to||o.to===o.account))return toast('Pick two different accounts');
+      if(catKind(o.type)&&!o.cat)return toast('Pick a category');
+      if(o.owed<0||o.owed>o.amount)return toast("Friend's share cannot be more than the amount");
+      if(o.account==='friend')o.owed=0;
+      if((['lent','gotback','borrowed','repaid'].includes(o.type)||o.owed||o.account==='friend')&&!o.person)return toast("Enter the person's name");
+      const i=db.entries.findIndex(x=>x.id===o.id);if(i<0)db.entries.push(o);else db.entries[i]=o;
+      save();close();render();toast('Saved');};
+  };draw();
+}
+
+/* ---------- periods and filters ---------- */
+const F={period:'month',from:'',to:'',cat:'',tags:[],account:'',type:'',q:''};
+function range(){const n=new Date(),y=n.getFullYear(),m=n.getMonth(),fy=m>=3?y:y-1;
+  if(F.period==='month')return[iso(new Date(y,m,1)),iso(new Date(y,m+1,0))];
+  if(F.period==='last')return[iso(new Date(y,m-1,1)),iso(new Date(y,m,0))];
+  if(F.period==='fy')return[fy+'-04-01',(fy+1)+'-03-31'];
+  if(F.period==='lastfy')return[(fy-1)+'-04-01',fy+'-03-31'];
+  if(F.period==='custom')return[F.from||'0000',F.to||'9999'];
+  return['0000','9999']}
+function filtered(){const[a,b]=range(),q=F.q.toLowerCase();
+  return db.entries.filter(e=>e.date>=a&&e.date<=b
+    &&(!F.cat||chain(e.cat).some(c=>c.id===F.cat))
+    &&F.tags.every(g=>e.tags.includes(g))
+    &&(!F.account||e.account===F.account||e.to===F.account)
+    &&(!F.type||e.type===F.type)
+    &&(!q||[e.note,e.person,path(e.cat),...e.tags].join(' ').toLowerCase().includes(q))
+  ).sort((x,y)=>y.date.localeCompare(x.date)||y.id.localeCompare(x.id))}
+function filterUI(){
+  const opt=(v,l,s)=>`<option value="${v}" ${v===s?'selected':''}>${esc(l)}</option>`;
+  return `<div class="grid"><select data-f="period">${[['month','This month'],['last','Last month'],['fy','This financial year'],['lastfy','Last financial year'],['all','All time'],['custom','Pick dates']].map(o=>opt(o[0],o[1],F.period)).join('')}</select>
+  <select data-f="account">${opt('','All accounts',F.account)}${db.accounts.map(a=>opt(a.id,a.name,F.account)).join('')}</select>
+  ${F.period==='custom'?`<input type="date" data-f="from" value="${F.from}" aria-label="From date"><input type="date" data-f="to" value="${F.to}" aria-label="To date">`:''}
+  <select data-f="cat">${catOptions('expense',F.cat).replace('Choose…','All categories')}</select>
+  <select data-f="type">${opt('','All types',F.type)}${Object.entries(TYPES).map(([v,l])=>opt(v,l,F.type)).join('')}</select></div>
+  <div class="chips" style="margin-top:10px">${db.tags.map((g,i)=>`<button class="s ${F.tags.includes(g)?'on':''}" data-ft="${i}">${esc(g)}</button>`).join('')}</div>`}
+function bindFilters(){
+  document.querySelectorAll('[data-f]').forEach(x=>x.onchange=()=>{F[x.dataset.f]=x.value;render()});
+  document.querySelectorAll('[data-ft]').forEach(b=>b.onclick=()=>{const g=db.tags[+b.dataset.ft];F.tags=F.tags.includes(g)?F.tags.filter(x=>x!==g):[...F.tags,g];render()})}
+
+function entryRow(e){const a=e.account==='friend'?'Friend paid':acc(e.account)?.name||'';
+  const title=catKind(e.type)?path(e.cat):e.type==='transfer'?'To '+(acc(e.to)?.name||''):TYPES[e.type]+' · '+e.person;
+  const sign=['income','gotback','borrowed'].includes(e.type)?'good':'';
+  return `<div class="row tap" data-e="${e.id}"><div>${esc(title)}<div class="sub">${esc([nice(e.date),a,...e.tags,e.owed?e.person+' owes '+money(e.owed):'',e.note].filter(Boolean).join(' · '))}</div></div><div class="num ${sign}">${money(e.amount)}</div></div>`}
+function bindEntries(){document.querySelectorAll('[data-e]').forEach(r=>r.onclick=()=>form(db.entries.find(e=>e.id===r.dataset.e)))}
+
+function nextDue(a){const day=+a.due;if(!day)return null;const n=new Date();n.setHours(0,0,0,0);
+  const make=(y,m)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
+  let d=make(n.getFullYear(),n.getMonth());if(d<n)d=make(n.getFullYear(),n.getMonth()+1);
+  return{date:iso(d),days:Math.round((d-n)/864e5)}}
+
+/* ---------- screens ---------- */
+let tab='home';
+const views={
+home(){
+  const m=today().slice(0,7),es=db.entries.filter(e=>e.date.startsWith(m));
+  const sum=f=>es.reduce((s,e)=>s+f(e),0);
+  const due=[...db.accounts.filter(a=>a.type==='card'&&nextDue(a)).map(a=>({n:a.name+' bill',...nextDue(a),amt:balance(a)})),
+    ...db.reminders.map(r=>({n:r.name,date:r.date,days:Math.round((new Date(r.date+'T00:00')-new Date(today()+'T00:00'))/864e5),amt:r.amount}))].sort((a,b)=>a.days-b.days);
+  const rows=list=>list.map(a=>`<div class="row"><div>${esc(a.name)}</div><div class="num">${money(balance(a))}</div></div>`).join('');
+  const p=people();
+  return `<h1>My Money</h1>
+  <label>Say or type an entry. Tap here, then the mic on your keyboard.</label>
+  <textarea id="say" rows="2" placeholder="Spent 200 on snacks with family from RuPay"></textarea>
+  <button class="p" id="read">Check entry</button><button class="p" style="background:none;color:var(--acc)" id="manual">Fill in by hand</button>
+  <h2>This month</h2><div class="grid">
+   <div class="stat">Spent<b>${money(sum(spend))}</b></div><div class="stat">Income<b class="good">${money(sum(e=>e.type==='income'?e.amount:0))}</b></div>
+   <div class="stat">Invested<b>${money(sum(e=>e.type==='invest'?e.amount:0))}</b></div><div class="stat">This financial year spent<b>${money((()=>{const n=new Date(),y=n.getMonth()>=3?n.getFullYear():n.getFullYear()-1;return db.entries.filter(e=>e.date>=y+'-04-01'&&e.date<=(y+1)+'-03-31').reduce((s,e)=>s+spend(e),0)})())}</b></div></div>
+  <h2>Bank balance</h2><div class="card">${rows(db.accounts.filter(a=>a.type!=='card'))}</div>
+  <h2>Credit cards: what you owe</h2><div class="card">${rows(db.accounts.filter(a=>a.type==='card'))}</div>
+  ${due.length?`<h2>Coming up</h2><div class="card">${due.map(d=>`<div class="row"><div>${esc(d.n)}<div class="sub">${nice(d.date)} · ${d.days<0?'overdue':d.days===0?'today':'in '+d.days+' days'}</div></div><div class="num ${d.days<=3?'bad':''}">${d.amt?money(+d.amt):''}</div></div>`).join('')}</div>`:''}
+  ${p.length?`<h2>Pending with friends</h2><div class="card">${p.map(x=>`<div class="row"><div>${esc(x.name)}<div class="sub">${x.v>0?'owes you':'you owe'}</div></div><div class="num ${x.v>0?'good':'bad'}">${money(Math.abs(x.v))}</div></div>`).join('')}</div>`:''}
+  <p class="sub">First time? Open More → Accounts and set today's balances and card due dates.</p>`},
+entries(){const list=filtered();
+  return `<h1>Entries</h1>${filterUI()}<input data-f="q" style="margin-top:10px" placeholder="Search" value="${esc(F.q)}">
+  <h2>${list.length} entries · spent ${money(list.reduce((s,e)=>s+spend(e),0))}</h2><div class="card">${list.slice(0,300).map(entryRow).join('')||'<div class="row sub">Nothing here yet.</div>'}</div>
+  <button class="p" id="csv">Export these as Excel (CSV)</button>`},
+reports(){const list=filtered().filter(e=>e.type==='expense'),total=list.reduce((s,e)=>s+spend(e),0);
+  const by={},tg={};
+  list.forEach(e=>{const c=chain(e.cat),i=F.cat?c.findIndex(x=>x.id===F.cat)+1:0,k=c[i]?c[i].id:F.cat;
+    by[k]=by[k]||{v:0,n:0};by[k].v+=spend(e);by[k].n++;
+    e.tags.forEach(g=>{tg[g]=tg[g]||{v:0,n:0};tg[g].v+=spend(e);tg[g].n++})});
+  const bars=(o,name,attr)=>Object.entries(o).sort((a,b)=>b[1].v-a[1].v).map(([k,x])=>`<div class="row tap" ${attr}="${esc(k)}"><div style="flex:1">${esc(name(k))}<div class="sub">${x.n} time${x.n>1?'s':''}</div><div class="bar"><i style="width:${total?Math.max(0,x.v/total*100):0}%"></i></div></div><div class="num">${money(x.v)}</div></div>`).join('')||'<div class="row sub">Nothing here yet.</div>';
+  return `<h1>Reports</h1>${filterUI()}<h2>Total spent · ${list.length} times</h2><div class="stat"><b>${money(total)}</b></div>
+  <h2>By category ${F.cat?'· inside '+esc(path(F.cat)):'(tap to open)'}</h2>${F.cat?'<button class="s" id="up">‹ Back</button>':''}<div class="card">${bars(by,k=>cat(k)?.name||'No category','data-c')}</div>
+  <h2>By tag</h2><div class="card">${bars(tg,k=>k,'data-tg')}</div>`},
+more(){
+  return `<h1>More</h1>
+  <h2>Accounts and cards</h2><div class="card">${db.accounts.map(a=>`<div class="row tap" data-a="${a.id}"><div>${esc(a.name)}<div class="sub">${a.type==='card'?'Credit card'+(a.due?' · due day '+a.due:' · set due date'):a.type==='bank'?'Bank':'Wallet'}</div></div><div>Edit</div></div>`).join('')}</div><button id="adda">+ Add account or card</button> <button id="cal">Add card bills to Calendar</button>
+  <h2>Other reminders</h2><div class="card">${db.reminders.map(r=>`<div class="row tap" data-r="${r.id}"><div>${esc(r.name)}<div class="sub">${nice(r.date)}</div></div><div>Edit</div></div>`).join('')||'<div class="row sub">None yet.</div>'}</div><button id="addr">+ Add reminder</button>
+  <h2>Categories (tap to edit or add inside)</h2>${['expense','income','invest'].map(k=>{let h='';(function walk(p,d){kids(p,k).forEach(c=>{h+=`<div class="row tap" data-k="${c.id}"><div style="padding-left:${d*18}px">${esc(c.name)}</div></div>`;walk(c.id,d+1)})})(null,0);return `<details class="card"><summary style="padding:12px 0">${k==='expense'?'Spending':k==='income'?'Income':'Investment'}</summary>${h}<div class="row tap" data-newk="${k}"><div>+ New main category</div></div></details>`}).join('')}
+  <h2>Tags</h2><div class="chips">${db.tags.map((g,i)=>`<button class="s" data-t="${i}">${esc(g)}</button>`).join('')}<button class="s" id="addt">+ New tag</button></div>
+  <h2>Safety</h2><div class="card"><div class="row tap" id="bk"><div>Save a backup<div class="sub">${db.backup?'Last: '+nice(db.backup):'Never done yet'}</div></div></div>
+  <div class="row"><div>Restore from a backup<input type="file" id="rs" accept=".json,application/json"></div></div>
+  <div class="row tap" id="lk"><div>Face ID lock<div class="sub">${db.lock?'On. Tap to turn off.':'Off. Tap to turn on.'}</div></div></div></div>`}
+};
+function render(){
+  const open_=[...document.querySelectorAll('#view details')].map(d=>d.open);
+  $('#view').innerHTML=views[tab]();
+  document.querySelectorAll('#view details').forEach((d,i)=>d.open=!!open_[i]);
+  $('#nav').innerHTML=[['home','Home'],['entries','Entries'],['reports','Reports'],['more','More']].map(t=>`<button class="${t[0]===tab?'on':''}" data-n="${t[0]}">${t[1]}</button>`).join('');
+  document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{tab=b.dataset.n;render();scrollTo(0,0)});
+  bindFilters();bindEntries();
+  const on=(id,f)=>{const x=$(id);if(x)x.onclick=f},all=(s,f)=>document.querySelectorAll(s).forEach(x=>x.onclick=()=>f(x.dataset));
+  on('#read',()=>{const v=$('#say').value.trim();if(!v)return toast('Say or type something first');form(parse(v))});
+  on('#manual',()=>form(parse('')));
+  on('#csv',exportCSV);on('#up',()=>{F.cat=cat(F.cat)?.parent||'';render()});
+  all('[data-c]',d=>{if(cat(d.c)&&d.c!==F.cat){F.cat=d.c;render()}});
+  all('[data-tg]',d=>{F.tags=[d.tg];tab='entries';render()});
+  all('[data-a]',d=>editAccount(acc(d.a)));on('#adda',()=>editAccount());on('#cal',calendar);
+  all('[data-r]',d=>editReminder(db.reminders.find(r=>r.id===d.r)));on('#addr',()=>editReminder());
+  all('[data-k]',d=>editCat(cat(d.k)));all('[data-newk]',d=>newCat(null,d.newk));
+  all('[data-t]',d=>editTag(db.tags[+d.t]));
+  on('#addt',()=>ask('New tag',[{l:'Name'}],([n])=>{if(!n)return false;if(!db.tags.includes(n))db.tags.push(n)}));
+  on('#bk',backup);on('#lk',toggleLock);
+  const rs=$('#rs');if(rs)rs.onchange=()=>{const f=rs.files[0];if(!f)return;f.text().then(t=>{let x;try{x=JSON.parse(t)}catch(e){}
+    if(!x||!Array.isArray(x.entries)||!Array.isArray(x.accounts)||!Array.isArray(x.cats))return toast('That is not a My Money backup');
+    sure('Replace everything on this phone with the backup?',()=>{x.lock=db.lock;db=x})})};
+}
+
+/* ---------- editing lists ---------- */
+function editAccount(a){
+  const card=!a||a.type==='card';
+  ask(a?'Edit account':'New account',[{l:'Name',v:a?.name},{l:'Type',v:a?.type||'bank',opts:[['bank','Bank'],['card','Credit card'],['wallet','Wallet']]},
+   {l:'Starting balance (for a card: amount you owe)',t:'number',v:a?.open??0},{l:'Words you say for it, comma separated',v:a?.words},
+   ...(card?[{l:'Statement day of month (cards)',t:'number',v:a?.stmt},{l:'Payment due day of month (cards)',t:'number',v:a?.due}]:[])],
+  ([name,type,open_,words,stmt,due])=>{if(!name){toast('Enter a name');return false}
+    if([stmt,due].some(x=>x&&!(+x>=1&&+x<=31))){toast('Day must be 1 to 31');return false}
+    const o={name,type,open:+open_||0,words:words||name,stmt:stmt||'',due:due||''};
+    if(a)Object.assign(a,o);else db.accounts.push({id:uid(),...o})},
+  a&&!db.entries.some(e=>e.account===a.id||e.to===a.id)?{l:'Delete account',q:'Delete this account?',f:()=>{db.accounts=db.accounts.filter(x=>x!==a)}}:null)}
+function editReminder(r){ask(r?'Edit reminder':'New reminder',[{l:'What',v:r?.name},{l:'Date',t:'date',v:r?.date||today()},{l:'Amount (optional)',t:'number',v:r?.amount}],
+  ([name,date,amount])=>{if(!name||!date){toast('Enter a name and date');return false}if(r)Object.assign(r,{name,date,amount});else db.reminders.push({id:uid(),name,date,amount})},
+  r?{l:'Delete reminder',q:'Delete this reminder?',f:()=>{db.reminders=db.reminders.filter(x=>x!==r)}}:null)}
+function newCat(parent,kind){ask(parent?'Add inside '+cat(parent).name:'New main category',[{l:'Name'}],([n])=>{if(!n)return false;db.cats.push({id:uid(),name:n,kind,parent})})}
+function editCat(c){
+  open(`<h1>${esc(path(c.id))}</h1><button class="p" id="in">Add a category inside this</button><button class="p" id="rn">Rename</button><button class="p" style="background:none;color:var(--bad)" id="rm">Delete</button>`);
+  $('#in').onclick=()=>newCat(c.id,c.kind);
+  $('#rn').onclick=()=>ask('Rename',[{l:'Name',v:c.name}],([n])=>{if(!n)return false;c.name=n});
+  $('#rm').onclick=()=>{if(db.cats.some(x=>x.parent===c.id))return toast('Delete the categories inside it first');
+    if(db.entries.some(e=>e.cat===c.id)&&!c.parent)return toast('It has entries. Change their category first.');
+    sure(c.parent?'Delete? Its entries move up to '+cat(c.parent).name+'.':'Delete this category?',()=>{db.entries.forEach(e=>{if(e.cat===c.id)e.cat=c.parent});db.cats=db.cats.filter(x=>x!==c);if(F.cat===c.id)F.cat=''})};
+}
+function editTag(g){const swap=n=>{db.tags=[...new Set(db.tags.map(x=>x===g?n:x))].filter(Boolean);db.entries.forEach(e=>e.tags=[...new Set(e.tags.map(x=>x===g?n:x))].filter(Boolean));F.tags=F.tags.filter(x=>x!==g)};
+  ask('Edit tag',[{l:'Name',v:g}],([n])=>{if(!n)return false;swap(n)},{l:'Delete tag',q:'Remove this tag from all entries?',f:()=>swap('')})}
+
+/* ---------- files ---------- */
+async function give(name,text,type){
+  if(window.claude){toast('Files save only in the installed app, not in this preview');return false}
+  const file=new File([text],name,{type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]});return true}catch(e){if(e.name==='AbortError')return false}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();a.remove();return true}
+async function backup(){const copy={...db,lock:null};if(await give('mymoney-backup-'+today()+'.json',JSON.stringify(copy),'application/json')){db.backup=today();save();render()}}
+function exportCSV(){const cell=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+  const rows=[['Date','Type','Amount','My spend','Category','From/Into','To','Tags','Person','Note'],...filtered().map(e=>[e.date,TYPES[e.type],e.amount,spend(e),path(e.cat),e.account==='friend'?'Friend paid':acc(e.account)?.name,acc(e.to)?.name,e.tags.join('; '),e.person,e.note])];
+  give('mymoney-'+today()+'.csv','\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv')}
+function calendar(){
+  const cards=db.accounts.filter(a=>a.type==='card'&&a.due);if(!cards.length)return toast('Set a due day on a card first');
+  const stamp=new Date().toISOString().replace(/[-:]|\.\d+/g,'');
+  const ev=cards.map(a=>{const d=+a.due,start=nextDue(a).date.replace(/-/g,'');
+    // days 29-31: take the last matching day so short months are not skipped
+    const rule=d>28?'RRULE:FREQ=MONTHLY;BYMONTHDAY='+Array.from({length:d-27},(_,i)=>28+i).join(',')+';BYSETPOS=-1':'RRULE:FREQ=MONTHLY;BYMONTHDAY='+d;
+    return['BEGIN:VEVENT','UID:'+a.id+'@mymoney','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+start,rule,'SUMMARY:Pay '+a.name.replace(/[,;\\]/g,' ')+' bill','BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Card bill','TRIGGER:-P2DT15H','END:VALARM','END:VEVENT'].join('\r\n')});
+  give('card-bills.ics',['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//mymoney//EN',...ev,'END:VCALENDAR'].join('\r\n'),'text/calendar')}
+
+/* ---------- Face ID (screen lock only) ---------- */
+const rnd=()=>crypto.getRandomValues(new Uint8Array(32));
+async function toggleLock(){
+  if(db.lock){if(await verify()){db.lock=null;save();render()}return}
+  try{const c=await navigator.credentials.create({publicKey:{challenge:rnd(),rp:{name:'My Money'},user:{id:rnd(),name:'me',displayName:'Me'},pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'}}});
+    db.lock=btoa(String.fromCharCode(...new Uint8Array(c.rawId)));save();render();toast('Face ID lock is on')}
+  catch(e){toast('Face ID works only in the installed app')}}
+async function verify(){try{await navigator.credentials.get({publicKey:{challenge:rnd(),userVerification:'required',allowCredentials:[{type:'public-key',id:Uint8Array.from(atob(db.lock),c=>c.charCodeAt(0))}]}});return true}catch(e){return false}}
+function lockNow(){if(db.lock){$('#lock').style.display='grid';close()}}
+$('#unlockBtn').onclick=async()=>{if(await verify())$('#lock').style.display='none'};
+let away=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)away=Date.now();else if(away&&Date.now()-away>60000)lockNow()});
+
+render();lockNow();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+</script>
+</body>
+</html>
